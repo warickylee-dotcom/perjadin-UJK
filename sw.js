@@ -1,0 +1,9 @@
+/* sw.js · hanya menyimpan berkas tampilan. Permintaan ke Google Apps Script tidak pernah disimpan. */
+var CACHE = 'perjadin-ujk-1.0.0', ASET = ['./', 'index.html', 'css/app.css?v=1.0.0', 'js/config.js', 'huruf/poppins-regular.woff2', 'huruf/poppins-medium.woff2', 'huruf/poppins-semibold.woff2', 'huruf/poppins-bold.woff2', 'huruf/form-r.ttf', 'huruf/form-b.ttf', 'huruf/form-i.ttf', 'huruf/form-bi.ttf', 'huruf/form-judul.ttf', 'ikon/192.png', 'manifest.webmanifest'].concat(['peta-form', 'aturan', 'cetak', 'logika', 'ikon', 'inti', 'tampilan', 'isian', 'app', 'halaman', 'halaman2', 'isi', 'mulai'].map(function (n) { return 'js/' + n + '.js?v=1.0.0'; }));
+self.addEventListener('install', function (e) { e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(ASET); }).then(function () { return self.skipWaiting(); })); });
+self.addEventListener('activate', function (e) { e.waitUntil(caches.keys().then(function (k) { return Promise.all(k.filter(function (n) { return n.indexOf('perjadin-ujk-') === 0 && n !== CACHE; }).map(function (n) { return caches.delete(n); })); }).then(function () { return self.clients.claim(); })); });
+self.addEventListener('fetch', function (e) {
+  var u = new URL(e.request.url); if (e.request.method !== 'GET' || u.origin !== location.origin) return;
+  if (e.request.mode === 'navigate' || /config\.js$/.test(u.pathname)) { e.respondWith(fetch(e.request).then(function (r) { var s = r.clone(); caches.open(CACHE).then(function (c) { c.put(e.request.mode === 'navigate' ? './' : e.request, s); }); return r; }).catch(function () { return caches.match(e.request.mode === 'navigate' ? './' : e.request); })); return; }
+  e.respondWith(caches.match(e.request).then(function (h) { return h || fetch(e.request).then(function (r) { if (r.ok) { var s = r.clone(); caches.open(CACHE).then(function (c) { c.put(e.request, s); }); } return r; }); }));
+});
