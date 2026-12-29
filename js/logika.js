@@ -40,6 +40,7 @@ var CC = { A: {}, env: null };
   CC.galat = galat;
   function gagal(p) { throw galat('VALIDATION', p); }
   function id() { return E().uuid().replace(/-/g, '').slice(0, 12); }
+  function contoh(i) { return String(i).indexOf('zz') === 0; } CC.contoh = contoh;   // data contoh dikenali dari id-nya, tidak menambah kolom
   function kini() { return E().now(); }                          // 'yyyy-MM-dd HH:mm'
   function hariIni() { return kini().slice(0, 10); }
   function J(v, d) { try { return v ? (typeof v === 'string' ? JSON.parse(v) : v) : d; } catch (e) { return d; } }
@@ -104,7 +105,7 @@ var CC = { A: {}, env: null };
   aksi('auth.boot', {}, function (ctx) {
     var L = DB().all('LINK'), t = hariIni(); return { me: pub(ctx.u), izin: izin(ctx.u.peran), atur: aturUmum(), pilihan: pilihan(), lencana: { form: DB().all('PERJADIN').filter(function (r) { return r.status === 'Diajukan'; }).length, link: L.filter(function (r) { return r.status === 'Aktif' && r.berlaku >= t && !r.diisi_pada; }).length } };
   });
-  function aturUmum() { var o = {}; ['nama_app', 'lembaga', 'kota', 'hari_link', 'bulan_arsip', 'versi_format', 'tema', 'logo', 'alamat_app', 'ai_aktif'].forEach(function (k) { o[k] = atur(k); }); var a = pejabat('PPK'), b = pejabat('Bendahara'); o.ppk_nama = a.nama; o.ppk_nip = a.nip; o.ben_nama = b.nama; o.ben_nip = b.nip; return o; }
+  function aturUmum() { var o = {}; ['nama_app', 'lembaga', 'kota', 'hari_link', 'bulan_arsip', 'versi_format', 'tema', 'logo', 'alamat_app', 'ai_aktif'].forEach(function (k) { o[k] = atur(k); }); var a = pejabat('PPK'), b = pejabat('Bendahara'); o.ppk_nama = a.nama; o.ppk_nip = a.nip; o.ben_nama = b.nama; o.ben_nip = b.nip; o.huruf = E().hurufId ? E().hurufId() : ''; return o; }
   function aktif(t) { return DB().all(t).filter(function (r) { return r.aktif === 'Ya'; }); }
   function pilihan() { return { mak: aktif('MAK').map(function (r) { return { kode: r.kode, uraian: r.uraian }; }), penyedia: aktif('PENYEDIA').map(function (r) { return { nama: r.nama, jenis: r.jenis }; }), pegawai: aktif('PEGAWAI').map(function (r) { return { nama: r.nama, nip: r.nip }; }), bukti: aktif('PILIHAN_SPBY').sort(function (a, b) { return a.urutan - b.urutan; }).map(function (r) { return r.nama; }) }; }
   aksi('auth.sandi', { tulis: true }, function (ctx, p) {
@@ -145,8 +146,18 @@ var CC = { A: {}, env: null };
     return keadaanLink(DB().get('LINK', l.id));
   });
 
+  aksi('link.edit', { izin: ['link', 'U'], tulis: true }, function (ctx, p) {
+    var l = DB().get('LINK', p.id), d = p.data || {}; if (!l) gagal('Link tidak ditemukan.'); var o = { nama: teks(d.nama, 80), wa: nomorWa(d.wa), email: teks(d.email, 80), mak: teks(d.mak, 40), berlaku: teks(d.berlaku, 10) }, b = A.pecah(o.berlaku); if (!o.nama) gagal('Nama penerima belum diisi.'); if (!b || !b.d) gagal('Tanggal berlaku belum benar.');
+    var u = Object.keys(o).filter(function (k) { return String(o[k]) !== String(l[k]); }); if (u.length) { log(ctx, 'Mengubah link', { id: l.id, teks: l.nama }, u.join(', '), u.map(function (k) { return l[k]; }).join(' | '), u.map(function (k) { return o[k]; }).join(' | ')); DB().update('LINK', l.id, o); } return keadaanLink(DB().get('LINK', l.id));
+  });
+  aksi('link.hapus', { izin: ['link', 'H'], tulis: true }, function (ctx, p) {
+    var d = (p.ids || []).slice(0, 300).map(function (i) { return DB().get('LINK', i); }).filter(Boolean); if (!d.length) gagal('Link tidak ditemukan atau sudah dihapus.'); var M = {}; d.forEach(function (l) { M[l.id] = 1; }); var f = DB().all('PERJADIN').filter(function (r) { return M[r.link_id]; });
+    if (p.dengan_form && f.length) CC.A['form.hapusTetap'].fn(ctx, { ids: f.map(function (r) { return r.id; }), alasan: p.alasan }); else f.forEach(function (r) { DB().update('PERJADIN', r.id, { link_id: '' }); });
+    var fl = d.map(function (l) { return l.spt_file_id; }); d.slice(0, 60).forEach(function (l) { log(ctx, 'Menghapus link', { id: l.id, teks: l.nama }, 'Form di dalamnya', f.length, p.dengan_form ? 'ikut dihapus' : 'tetap ada'); }); DB().hapusBanyak('LINK', d.map(function (l) { return l.id; })); buangBerkas(fl); return { jumlah: d.length, form: f.length };
+  });
+
   /* ================= pengisian lewat link */
-  function untukLink(l) { var P = pilihan(); return { nama: l.nama, mak: l.mak, berlaku: l.berlaku, spt: J(l.spt, null), spt_file_id: l.spt_file_id, sisa_baca: 5 - (l.baca || 0), kota: atur('kota'), app: atur('nama_app'), lembaga: atur('lembaga'), ai: atur('ai_aktif') === 'Ya', mak_pilihan: P.mak, hotel: P.penyedia.filter(function (x) { return x.jenis === 'Hotel'; }).map(function (x) { return x.nama; }), orang: J(l.orang, []).map(function (o) { var f = o.perjadin_id && DB().get('PERJADIN', o.perjadin_id); return { nama: o.nama, status: f ? (f.status === 'Draf' ? 'Sedang diisi' : f.status === 'Dikembalikan' ? 'Perlu diperbaiki' : 'Sudah diisi') : 'Belum diisi' }; }) }; }
+  function untukLink(l) { var P = pilihan(); return { nama: l.nama, mak: l.mak, berlaku: l.berlaku, spt: J(l.spt, null), spt_file_id: l.spt_file_id, sisa_baca: 5 - (l.baca || 0), kota: atur('kota'), app: atur('nama_app'), lembaga: atur('lembaga'), ai: atur('ai_aktif') === 'Ya', huruf: E().hurufId ? E().hurufId() : '', mak_pilihan: P.mak, hotel: P.penyedia.filter(function (x) { return x.jenis === 'Hotel'; }).map(function (x) { return x.nama; }), orang: J(l.orang, []).map(function (o) { var f = o.perjadin_id && DB().get('PERJADIN', o.perjadin_id); return { nama: o.nama, status: f ? (f.status === 'Draf' ? 'Sedang diisi' : f.status === 'Dikembalikan' ? 'Perlu diperbaiki' : 'Sudah diisi') : 'Belum diisi' }; }) }; }
   aksi('link.buka', { publik: true }, function (ctx, p) { return untukLink(bukaToken(p.token, 'L').link); });
   aksi('link.dibuka', { publik: true, tulis: true }, function (ctx, p) { var l = bukaToken(p.token, 'L').link; if (!l.dibuka_pada) DB().update('LINK', l.id, { dibuka_pada: kini() }); return {}; });
   var JENIS_BERKAS = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png' };
@@ -184,7 +195,8 @@ var CC = { A: {}, env: null };
     pilih.forEach(function (i) {
       var o = daftar[i]; if (!o) return; if (o.perjadin_id) gagal(o.nama + ' sudah diisi orang lain lewat link ini.');
       var d = {}, k; for (k in s) d[k] = s[k]; for (k in o) d[k] = o[k]; var c = A.periksa(d, 'data'); if (c.salah.length) throw galat('VALIDATION', c.salah[0].pesan, c.salah);
-      var r = formBaru(s, { nama: o.nama, jenis_id: o.jenis_id, no_id: o.no_id }, { link_id: l.id, pengisi: png, spt_file_id: l.spt_file_id, dibuat_oleh: 'Link: ' + l.nama }); ingat = ingat.concat(kembar(r)); o.perjadin_id = r.id; rows.push(r);
+      var tm = DB().all('PERJADIN').filter(function (x) { return x.link_id === l.id && x.kamar === 'Sharing' && x.sharing_dengan === o.nama; })[0];
+      var r = formBaru(s, { nama: o.nama, jenis_id: o.jenis_id, no_id: o.no_id }, { link_id: l.id, pengisi: png, spt_file_id: l.spt_file_id, dibuat_oleh: 'Link: ' + l.nama, kamar: tm ? 'Ikut' : 'Sendiri', sharing_dengan: tm ? tm.nama : '' }); ingat = ingat.concat(kembar(r)); o.perjadin_id = r.id; rows.push(r);
     });
     DB().insert('PERJADIN', rows); DB().update('LINK', l.id, { orang: JSON.stringify(daftar), spt: JSON.stringify(s), diisi_pada: l.diisi_pada || kini(), dibuka_pada: l.dibuka_pada || kini() });
     rows.forEach(function (r) { log(ctx, 'Mulai mengisi form', r, 'Status', 'Link Dikirim', 'Draf'); });
@@ -219,7 +231,7 @@ var CC = { A: {}, env: null };
     daftar.forEach(function (r, i) {
       var j = ['Tiket', 'Hotel', 'Transport', 'Harian'].indexOf(r.jenis) >= 0 ? r.jenis : 'Transport', x = L[r.id];
       if (typeof r.jumlah === 'number' && r.jumlah !== Math.floor(r.jumlah)) gagal('Jumlah rupiah harus angka bulat.');
-      var o = { bagian: j === 'Hotel' || j === 'Harian' ? 'II' : 'I', urutan: i + 1, jenis: j, uraian: teks(r.uraian, 90), volume: A.angka(r.volume), jumlah: A.angka(r.jumlah), ket: teks(r.ket, 24), vendor: j === 'Hotel' || j === 'Tiket' ? teks(r.vendor, 60) : '', pembayar: j === 'Tiket' || j === 'Hotel' ? (bolehPembayar && r.pembayar ? (r.pembayar === 'Pegawai' ? 'Pegawai' : 'Vendor') : x ? x.pembayar : 'Vendor') : 'Pegawai' };
+      var o = { bagian: j === 'Hotel' || j === 'Harian' ? 'II' : 'I', urutan: i + 1, jenis: j, uraian: teks(r.uraian, 90), volume: A.angka(r.volume), jumlah: A.angka(r.jumlah), ket: teks(r.ket, 24), vendor: j === 'Hotel' || j === 'Tiket' ? teks(r.vendor, 60) : '', pembayar: j === 'Tiket' || j === 'Hotel' ? (bolehPembayar && r.pembayar ? (r.pembayar === 'Pegawai' ? 'Pegawai' : 'Vendor') : x && (x.jenis === 'Tiket' || x.jenis === 'Hotel') ? x.pembayar : 'Vendor') : 'Pegawai' };
       if (x) { pakai[x.id] = 1; var beda = Object.keys(o).some(function (k) { return String(o[k]) !== String(x[k]); }); if (beda) DB().update('RINCIAN', x.id, o); } else { o.id = id(); o.perjadin_id = f.id; baru.push(o); }
     });
     lama.forEach(function (r) { if (!pakai[r.id]) DB().hapus('RINCIAN', r.id); }); if (baru.length) DB().insert('RINCIAN', baru);
@@ -231,6 +243,7 @@ var CC = { A: {}, env: null };
     terbuka(f); cekVersi(f, p.versi); var patch = saringPatch(p.data, DATA); if (p.rincian) { var h = simpanRincian(f, p.rincian); for (var k in h) patch[k] = h[k]; }
     var g = {}; for (k in f) g[k] = f[k]; for (k in patch) g[k] = patch[k]; g.skema = J(g.skema, []); g.rincian = DB().by('RINCIAN', 'perjadin_id', f.id);
     var c = A.periksa(g, 'draf').salah.filter(function (s) { return s.isian === 'rincian' && !/belum diisi|tanpa uraian/.test(s.pesan) || s.isian === 'selesai'; }); if (c.length) throw galat('VALIDATION', c[0].pesan, c);
+    if (f.kamar === 'Sharing' && f.sharing_dengan && (patch.kamar === 'Sendiri' || patch.sharing_dengan !== undefined && patch.sharing_dengan !== f.sharing_dengan)) lepasSharing(f);
     if (patch.kamar === 'Sharing' && patch.sharing_dengan) pasangSharing(f, patch.sharing_dengan);
     return lengkap(perbarui(f, patch));
   }
@@ -239,6 +252,7 @@ var CC = { A: {}, env: null };
       DB().by('RINCIAN', 'perjadin_id', r.id).filter(function (x) { return x.jenis === 'Hotel'; }).forEach(function (x) { DB().hapus('RINCIAN', x.id); }); var h = angkaForm(r.id); h.kamar = 'Ikut'; h.sharing_dengan = f.nama; perbarui(r, h);
     });
   }
+  function lepasSharing(f) { DB().all('PERJADIN').forEach(function (r) { if (r.id !== f.id && f.link_id && r.link_id === f.link_id && r.kamar === 'Ikut' && r.sharing_dengan === f.nama && (r.status === 'Draf' || r.status === 'Dikembalikan')) perbarui(r, { kamar: 'Sendiri', sharing_dengan: '' }); }); }
   aksi('isi.simpan', { publik: true, tulis: true }, function (ctx, p) { return simpanIsi(milik(p), p); });
   /* foto: satu unggahan bisa dipakai beberapa form */
   function tambahFoto(forms, berkas, ket, f) {
@@ -277,6 +291,7 @@ var CC = { A: {}, env: null };
   aksi('form.daftar', { izin: ['form', 'L'] }, function (ctx, p) { var t = String(p.tahun || hariIni().slice(0, 4)); return DB().all('PERJADIN').filter(function (r) { return t === 'semua' || String(r.mulai || r.dibuat_pada).slice(0, 4) === t; }).map(ringkas).reverse(); });
   function ambilForm(i) { var f = DB().get('PERJADIN', i); if (!f) gagal('Form tidak ditemukan.'); return f; }
   aksi('form.rinci', { izin: ['form', 'L'] }, function (ctx, p) { var f = ambilForm(p.id), o = lengkap(f); o.keadaan = keadaan(f); o.tagihan = DB().by('TAGIHAN', 'perjadin_id', f.id).filter(function (t) { return t.aktif === 'Ya'; }); o.pembayaran = DB().by('PEMBAYARAN', 'perjadin_id', f.id); return o; });
+  aksi('form.banyak', { izin: ['form', 'L'] }, function (ctx, p) { return (p.ids || []).slice(0, 30).filter(function (i) { return DB().get('PERJADIN', i); }).map(function (i) { return CC.A['form.rinci'].fn(ctx, { id: i }); }); });
   aksi('form.simpan', { izin: ['form', 'T'], tulis: true }, function (ctx, p) {
     if (p.id) return simpanIsi(ambilForm(p.id), p);
     var s = bersihSpt(p.data), o = bersihOrang(p.data || {}), r = formBaru(s, o, { dibuat_oleh: ctx.u.nama, spt_file_id: '' }); if (!r.nama) gagal('Nama pelaksana belum diisi.'); DB().insert('PERJADIN', [r]); log(ctx, 'Membuat form', r);
@@ -286,7 +301,26 @@ var CC = { A: {}, env: null };
     var f = ambilForm(p.id), s = bersihSpt({ no_surat: f.no_surat, tgl_surat: f.tgl_surat, mulai: f.mulai, selesai: f.selesai, hari: f.hari, tujuan: f.tujuan, pola: f.pola, kegiatan: f.kegiatan, tempat: f.tempat, mak: f.mak, skema: J(f.skema, []) });
     var rows = (p.orang || []).slice(0, 20).map(bersihOrang).filter(function (o) { return o.nama; }).map(function (o) { return formBaru(s, o, { dibuat_oleh: ctx.u.nama, spt_file_id: f.spt_file_id }); }); if (!rows.length) gagal('Pilih pegawai tujuan salinan.'); DB().insert('PERJADIN', rows); rows.forEach(function (r) { log(ctx, 'Menyalin form', r); }); return rows.map(ringkas);
   });
-  aksi('form.hapus', { izin: ['form', 'T'], tulis: true }, function (ctx, p) { var f = ambilForm(p.id); if (f.status !== 'Draf') gagal('Hanya Draf yang bisa dihapus.'); if (f.link_id) { var l = DB().get('LINK', f.link_id); if (l) DB().update('LINK', l.id, { orang: JSON.stringify(J(l.orang, []).map(function (o) { if (o.perjadin_id === f.id) o.perjadin_id = ''; return o; })) }); } ['RINCIAN', 'FOTO'].forEach(function (t) { DB().by(t, 'perjadin_id', f.id).forEach(function (r) { DB().hapus(t, r.id); }); }); log(ctx, 'Menghapus draf', f); DB().hapus('PERJADIN', f.id); return {}; });
+  /* menghapus form beserta biaya, foto, tagihan, dan pembayarannya. Berkas Drive masuk Sampah lewat antrean (bisa dipulihkan 30 hari) */
+  function buangForm(daftar) {
+    var ids = {}, fl = [], L = {}; daftar.forEach(function (f) { ids[f.id] = 1; });
+    daftar.forEach(function (f) { if (f.kamar === 'Sharing') lepasSharing(f); if (f.spt_file_id) fl.push(f.spt_file_id); if (f.link_id) (L[f.link_id] = L[f.link_id] || []).push(f.id); });
+    ['FOTO', 'RINCIAN', 'TAGIHAN', 'PEMBAYARAN'].forEach(function (t) { var h = []; daftar.forEach(function (f) { h = h.concat(DB().by(t, 'perjadin_id', f.id)); }); h.forEach(function (r) { if (r.file_id) fl.push(r.file_id); if (r.bukti_id) fl.push(r.bukti_id); }); DB().hapusBanyak(t, h.map(function (r) { return r.id; })); });
+    DB().hapusBanyak('PERJADIN', daftar.map(function (f) { return f.id; }));
+    Object.keys(L).forEach(function (i) { var l = DB().get('LINK', i); if (!l) return; var o = J(l.orang, []); o.forEach(function (x) { if (ids[x.perjadin_id]) x.perjadin_id = ''; }); DB().update('LINK', i, { orang: JSON.stringify(o), diisi_pada: o.some(function (x) { return x.perjadin_id; }) ? l.diisi_pada : '' }); });
+    buangBerkas(fl);
+  }
+  function buangBerkas(fl) {                                       // berkas yang masih dipakai form atau link lain tidak ikut dibuang
+    if (!fl.length) return; var pakai = {}; DB().all('PERJADIN').forEach(function (f) { pakai[f.spt_file_id] = 1; }); DB().all('LINK').forEach(function (l) { pakai[l.spt_file_id] = 1; }); DB().all('FOTO').forEach(function (f) { pakai[f.file_id] = 1; }); DB().all('PEMBAYARAN').forEach(function (b) { pakai[b.bukti_id] = 1; });
+    fl = fl.filter(function (x, i) { return x && !pakai[x] && fl.indexOf(x) === i; }); if (!fl.length) return; var M = {}; fl.forEach(function (x) { M[x] = 1; });
+    DB().hapusBanyak('BERKAS', DB().all('BERKAS').filter(function (b) { return M[b.file_id]; }).map(function (b) { return b.id; })); for (var i = 0; i < fl.length; i += 100) kerja('buangBerkas', fl.slice(i, i + 100).join(','));
+  }
+  aksi('form.hapus', { izin: ['form', 'L'], tulis: true }, function (ctx, p) { return CC.A['form.hapusTetap'].fn(ctx, { ids: [p.id], alasan: p.alasan }); });
+  aksi('form.hapusTetap', { izin: ['form', 'L'], tulis: true }, function (ctx, p) {
+    var d = (p.ids || []).slice(0, 300).map(function (i) { return DB().get('PERJADIN', i); }).filter(Boolean), berat = d.filter(function (f) { return f.status !== 'Draf'; }), al = teks(p.alasan, 200); if (!d.length) gagal('Form tidak ditemukan atau sudah dihapus.');
+    if (!boleh(ctx.u, 'form', 'H') && (berat.length || !boleh(ctx.u, 'form', 'T'))) throw galat('FORBIDDEN', 'Anda hanya bisa menghapus form Draf. Minta Admin untuk menghapus form lain.'); if (berat.some(function (f) { return !contoh(f.id); }) && al.length < 5) gagal('Alasan menghapus wajib diisi.');
+    d.slice(0, 60).forEach(function (f) { log(ctx, 'Menghapus form', f, 'Status ' + keadaan(f), A.rp(f.total), '-', al, f.status !== 'Draf'); }); buangForm(d); return { jumlah: d.length };
+  });
   aksi('form.ajukan', { izin: ['form', 'T'], tulis: true }, function (ctx, p) { return ajukan(ctx, [ambilForm(p.id)], p.paham); });
   aksi('form.lengkapi', { izin: ['form', 'U'], tulis: true }, function (ctx, p) {
     var f = ambilForm(p.id); cekVersi(f, p.versi); if (f.status === 'Final') gagal('Form sudah Final. Gunakan Edit sebagai admin.'); var pt = saringPatch(p.data, LENGKAPI); if (pt.semula < 0) gagal('Telah dibayar semula tidak boleh minus.');
@@ -330,7 +364,15 @@ var CC = { A: {}, env: null };
   }
   function cekLunas(fid) { var f = DB().get('PERJADIN', fid), t = DB().by('TAGIHAN', 'perjadin_id', fid).filter(function (x) { return x.aktif === 'Ya'; }), l = t.length && t.every(function (x) { return x.status === 'Lunas' || x.status === 'Nihil'; }) ? 'Ya' : ''; if (l !== f.lunas) { DB().update('PERJADIN', fid, { lunas: l, lunas_pada: l ? kini() : '' }); } return l; }
   function barisTagihan(t, F) { return { id: t.id, fid: t.perjadin_id, nama: F.nama, tujuan: F.tujuan, mulai: F.mulai, selesai: F.selesai, no_surat: F.no_surat, penerima: t.penerima, jenis: t.jenis, vendor: t.vendor, uraian: t.uraian, nilai: t.nilai, terbayar: t.terbayar, sisa: t.nilai - t.terbayar, status: t.status, tgl_bayar: t.tgl_bayar }; }
-  aksi('tagihan.daftar', { izin: ['tagihan', 'L'] }, function (ctx, p) { var b = p.semua ? '' : A.tambahHari(hariIni(), -90); return DB().all('TAGIHAN').filter(function (t) { return t.aktif === 'Ya' && (t.status !== 'Lunas' || t.tgl_bayar >= b); }).map(function (t) { return barisTagihan(t, DB().get('PERJADIN', t.perjadin_id) || {}); }).reverse(); });
+  CC.cekTiket = function (u) { return cekTiket(u); };
+  aksi('tagihan.daftar', { izin: ['tagihan', 'L'] }, function (ctx, p) { var b = p.semua ? '' : A.tambahHari(hariIni(), -90); return DB().all('TAGIHAN').filter(function (t) { return t.aktif === 'Ya' && (t.status !== 'Lunas' || t.tgl_bayar >= b); }).map(function (t) { return barisTagihan(t, DB().get('PERJADIN', t.perjadin_id) || {}); }).reverse().concat(p.tunggu ? belumTagih().reverse() : []); });
+  function belumTagih() {
+    var o = []; DB().all('PERJADIN').forEach(function (f) {
+      var fin = f.status === 'Final', pg = 0, B = function (id, x) { var t = barisTagihan(Object.assign({ id: id, perjadin_id: f.id, penerima: 'Vendor', terbayar: 0, tgl_bayar: '' }, x), f); t.ket = fin ? 'pegawai' : 'tunggu'; t.keadaan = f.status; o.push(t); }; if (fin && !(f.tiket + f.hotel)) return;
+      DB().by('RINCIAN', 'perjadin_id', f.id).forEach(function (r) { if (!r.jumlah) return; var v = r.jenis === 'Tiket' || r.jenis === 'Hotel'; if (v && r.pembayar === 'Pegawai') { pg += r.jumlah; B('r' + r.id, { jenis: r.jenis, vendor: r.vendor, uraian: A.uraian(r), nilai: r.jumlah, status: 'Pegawai', penerima: 'Pegawai' }); if (!fin) o[o.length - 1].ket = 'pegawai'; } else if (v) { if (!fin) B('r' + r.id, { jenis: r.jenis, vendor: r.vendor || (r.jenis === 'Tiket' ? 'Vendor tiket' : 'Hotel'), uraian: A.uraian(r), nilai: r.jumlah, status: 'Tunggu' }); } else pg += r.jumlah; });
+      if (!fin && pg) B('p' + f.id, { jenis: 'Pegawai', penerima: 'Pegawai', vendor: '', uraian: '', nilai: pg, status: 'Tunggu' });
+    }); return o;
+  }
   aksi('tagihan.riwayat', { izin: ['tagihan', 'L'] }, function (ctx, p) { return DB().by('PEMBAYARAN', 'tagihan_id', p.id); });
   aksi('bayar.tandai', { izin: ['tagihan', 'T'], tulis: true, pra: function (ctx, p) { if (!p.berkas) return null; cekBerkas(p.berkas); return E().berkas.simpan(p.berkas.b64, p.berkas.mime, 'Bukti bayar ' + id() + '.' + JENIS_BERKAS[p.berkas.mime], 'Bukti'); } }, function (ctx, p) {
     var ids = (p.ids || []).slice(0, 200), g = id(), t0 = teks(p.tanggal, 10), pakai = {}, hasil = []; if (!ids.length) gagal('Pilih tagihan yang dibayar.'); if (!A.pecah(t0) || !A.pecah(t0).d) gagal('Tanggal bayar belum diisi.');
@@ -368,14 +410,16 @@ var CC = { A: {}, env: null };
     });
   });
   function urut(rows, k, n) { var o = {}; rows.forEach(function (r) { String(r[k] || '').split(', ').forEach(function (v) { if (k === 'nama') v = r.nama; if (v) o[v] = (o[v] || 0) + 1; }); }); if (k === 'nama') Object.keys(o).forEach(function (x) { o[x] = rows.filter(function (r) { return r.nama === x; }).length; }); return Object.keys(o).map(function (x) { return [x, o[x]]; }).sort(function (a, b) { return b[1] - a[1] || (a[0] < b[0] ? -1 : 1); }).slice(0, n); }
-  aksi('dasbor.data', { izin: ['dasbor', 'L'] }, function (ctx, p) {
+  aksi('dasbor.data', { izin: ['dasbor', 'L'] }, function (ctx, p) { return hitungDasbor(p); });
+  aksi('dasbor.tahun', { izin: ['dasbor', 'L'] }, function (ctx, p) { var t = String(p.tahun || hariIni().slice(0, 4)).slice(0, 4), o = { '00': hitungDasbor({ dari: t + '-01-01', sampai: t + '-12-31' }) }; for (var i = 1; i <= 12; i++) { var b = ('0' + i).slice(-2); o[b] = hitungDasbor({ dari: t + '-' + b + '-01', sampai: t + '-' + b + '-31' }); delete o[b].bulan; } return o; });
+  function hitungDasbor(p) {
     var t = hariIni(), dari = p.dari || t.slice(0, 8) + '01', sampai = p.sampai || t.slice(0, 8) + '31', q = { dari: dari, sampai: sampai }, F = DB().all('PERJADIN'), f = F.filter(function (r) { return dalam(r, q); }), aju = f.filter(function (r) { return r.status === 'Diajukan' || r.status === 'Final'; }), fin = aju.filter(function (r) { return r.status === 'Final'; }), ok = {}, sls = 0;
     fin.forEach(function (r) { ok[r.id] = r; if (r.lunas === 'Ya') sls++; });
     var L = DB().all('LINK').filter(function (l) { return l.status === 'Aktif' && String(l.dibuat_pada).slice(0, 10) >= dari && String(l.dibuat_pada).slice(0, 10) <= sampai; });
     var b = { tiket: [0, 0], hotel: [0, 0], pegawai: [0, 0], murni: [0, 0] }; DB().all('TAGIHAN').forEach(function (x) { var r = ok[x.perjadin_id]; if (!r || x.aktif !== 'Ya') return; var k = x.penerima === 'Pegawai' ? 'pegawai' : x.jenis === 'Hotel' ? 'hotel' : 'tiket'; b[k][0] += x.nilai; b[k][1] += x.terbayar; if (k === 'pegawai') { var m = r.harian + r.lokal; b.murni[0] += m; b.murni[1] += Math.min(x.terbayar, m); } });
     var thn = sampai.slice(0, 4), bl = []; for (var i = 1; i <= 12; i++) { var k = thn + '-' + ('0' + i).slice(-2), w = F.filter(function (r) { return String(r.mulai).slice(0, 7) === k && (r.status === 'Diajukan' || r.status === 'Final'); }), h = { b: i, n: w.length, tiket: 0, hotel: 0, murni: 0 }; w.forEach(function (r) { if (r.status === 'Final') { h.tiket += r.tiket; h.hotel += r.hotel; h.murni += r.harian + r.lokal; } }); bl.push(h); }
     return { dari: dari, sampai: sampai, tahun: thn, pengajuan: aju.length, selesai: sls, proses: aju.length - sls, link_belum: L.filter(function (l) { return !l.diisi_pada; }).length, belum_lengkap: f.filter(function (r) { return r.status === 'Draf' || r.status === 'Dikembalikan'; }).length, bayar: b, bulan: bl, sering: urut(aju, 'nama', 5), tujuan: urut(aju, 'tujuan', 5), hotel: urut(aju, 'nama_hotel', 5), biaya: { tiket: fin.reduce(function (a, r) { return a + r.tiket; }, 0), hotel: fin.reduce(function (a, r) { return a + r.hotel; }, 0), murni: fin.reduce(function (a, r) { return a + r.harian + r.lokal; }, 0) }, terbaru: aju.slice(-6).reverse().map(ringkas) };
-  });
+  }
 
   /* ================= data master */
   var MASTER = { PEGAWAI: ['nama', 'nip', 'wa', 'email'], MAK: ['kode', 'tahun', 'uraian'], PENYEDIA: ['nama', 'jenis', 'kontak'] };
@@ -425,6 +469,57 @@ var CC = { A: {}, env: null };
   CC.namaSpt = function (f) { var a = A.pecah(f.mulai), b = A.pecah(f.selesai), t = DB().by('TAGIHAN', 'perjadin_id', f.id).filter(function (x) { return x.penerima === 'Pegawai' && x.status === 'Lunas'; })[0], d = t && A.pecah(t.tgl_bayar), z = function (n) { return ('0' + n).slice(-2); }; if (!a || !b) return ''; return (f.mulai === f.selesai ? z(a.d) : z(a.d) + '-' + z(b.d)) + '/' + A.romawi(b.m) + '/' + b.y + ' - ' + f.nama.split(',')[0].toLowerCase().replace(/(^|\s)\S/g, function (c) { return c.toUpperCase(); }) + '/' + f.tujuan + '/' + f.hari + ' Hari/' + (d ? 'dibayar ' + z(d.d) + '/' + A.romawi(d.m) + '/' + d.y : 'belum dibayar'); };
   /* pengingat link yang hampir habis (pemicu malam) */
   CC.ingatkan = function () { var t = A.tambahHari(hariIni(), 3), n = 0; if (atur('n_ingat') !== 'Ya') return 0; DB().all('LINK').forEach(function (l) { if (l.status === 'Aktif' && !l.diisi_pada && l.berlaku === t) n += kabari(l.wa, l.email, 'Pengingat link perjalanan dinas', pesanLink(l, alamat(sah('L', l.id, l.kunci)))); }); return n; };
+  /* ================= data contoh, pemeriksa data, hapus semua (Pengaturan, Data & Cadangan) */
+  function khususAdmin(ctx) { if (ctx.u.peran !== 'ADMIN') throw galat('FORBIDDEN', 'Hanya Admin yang bisa melakukan ini.'); }
+  function idz() { return 'zz' + id().slice(0, 10); }
+  aksi('data.info', { izin: ['atur', 'L'] }, function () { var n = function (t, f) { return DB().all(t).filter(f || function () { return true; }).length; }, z = function (r) { return contoh(r.id); }; return { form: n('PERJADIN'), link: n('LINK'), tagihan: n('TAGIHAN'), foto: n('FOTO'), berkas: n('BERKAS'), pegawai: n('PEGAWAI'), mak: n('MAK'), vendor: n('PENYEDIA'), contoh_form: n('PERJADIN', z), contoh_link: n('LINK', z) }; });
+  aksi('contoh.tambah', { izin: ['atur', 'U'], tulis: true }, function (ctx, p) {
+    khususAdmin(ctx); var n = Math.floor(A.angka(p.form)), nl = Math.floor(A.angka(p.link)); if (n < 0 || nl < 0 || n > 300 || nl > 100) gagal('Paling banyak 300 form dan 100 link sekali tambah.'); if (!n && !nl) gagal('Isi jumlah data contoh dulu.');
+    var th = /^\d{4}$/.test(p.tahun || '') ? p.tahun : hariIni().slice(0, 4), bl = /^\d{2}$/.test(p.bulan || '') ? p.bulan : '', Rn = function (m) { return Math.floor(Math.random() * m); }, pil = function (a) { return a[Rn(a.length)]; }, mk = (aktif('MAK')[0] || {}).kode || '0000.CONTOH';
+    var NM = ['ANGGA', 'BUNGA', 'CITRA', 'DIMAS', 'ELOK', 'FARHAN', 'GITA', 'HANIF', 'INTAN', 'JAKA', 'KIRANA', 'LUTFI'], KT = [['Belitung', 'BPVP Belitung', 5320050], ['Batam', 'LPK Contoh Batam', 2400000], ['Bandung', 'BBPVP Bandung', 3650000], ['Banda Aceh', 'BPVP Banda Aceh', 1900000], ['Padang', 'BPVP Padang', 1750000]], SK = ['Pelayanan Perjalanan Wisata', 'Penata Rambut Junior', 'Manual Brewing', 'Merias Wajah'], ST = ['Selesai', 'Final', 'Diajukan', 'Final', 'Selesai', 'Draf'];
+    var F = [], RC = [], TG = [], PB = [];
+    for (var i = 0; i < n; i++) {
+      var k = pil(KT), hr = 2 + Rn(3), b = bl || ('0' + (1 + Rn(th === hariIni().slice(0, 4) ? Number(hariIni().slice(5, 7)) : 12))).slice(-2), m = th + '-' + b + '-' + ('0' + (1 + Rn(24))).slice(-2), sl = A.tambahHari(m, hr - 1), st = ST[i % ST.length], fid = idz();
+      var f = formBaru({ no_surat: '2.8/' + (100 + Rn(899)) + '/LP.05/' + A.romawi(Number(b)) + '/' + th, tgl_surat: A.tambahHari(m, -1), mulai: m, selesai: sl, hari: hr, tujuan: k[0], pola: 1, mak: mk, skema: [{ skema: pil(SK), paket: [{ no: String(50 + Rn(400)), tempat: k[1] }] }] }, { nama: pil(NM) + ' CONTOH ' + (i + 1), jenis_id: 'Kosong', no_id: '' }, { id: fid, dibuat_oleh: 'Data contoh', status: st === 'Selesai' ? 'Final' : st });
+      var ht = pil(['Hotel Contoh Melati', 'Hotel Contoh Samudra']), r = [['I', 'Tiket', 'Tiket Pesawat Medan - ' + k[0] + ' (PP)', 0, k[2] + Rn(50) * 1000, pil(['Travel Contoh A', 'Travel Contoh B']), 'Vendor'], ['I', 'Transport', 'Biaya at cost perjalanan tempat kedudukan - Bandara Kualanamu Medan', 0, 188000, '', 'Pegawai'], ['I', 'Transport', 'Biaya at cost Bandara Kualanamu Medan - perjalanan tempat kedudukan', 0, 205500, '', 'Pegawai'], ['II', 'Hotel', '', hr - 1, (hr - 1) * (450000 + Rn(4) * 50000), ht, 'Vendor'], ['II', 'Harian', 'Uang Harian Wilayah ' + k[0] + ' selama ' + hr + ' hari', 0, hr * 410000, '', 'Pegawai']].map(function (x, j) { return { id: idz(), perjadin_id: fid, bagian: x[0], urutan: j + 1, jenis: x[1], uraian: x[2], volume: x[3], jumlah: x[4], ket: '', vendor: x[5], pembayar: x[6] }; });
+      var h = A.hitung(r); f.total = h.total; f.tiket = h.tiket; f.hotel = h.hotel; f.harian = h.harian; f.lokal = h.lokal; f.nama_hotel = ht; if (st !== 'Draf') f.diajukan_pada = sl + ' 09:00';
+      if (f.status === 'Final') { f.final_pada = sl + ' 13:00'; var ls = st === 'Selesai', tb = A.tambahHari(sl, 5); if (tb > hariIni()) tb = hariIni(); if (ls) { f.lunas = 'Ya'; f.lunas_pada = tb + ' 10:00'; }
+        [[r[0].id, 'Vendor', 'Tiket', r[0].vendor, r[0].uraian, h.tiket], [r[3].id, 'Vendor', 'Hotel', ht, A.uraian(r[3]), h.hotel], ['PEGAWAI', 'Pegawai', 'Pegawai', '', 'Uang harian, transport, dan biaya yang dibayar ke pegawai', h.murni]].forEach(function (x) { var t = { id: idz(), perjadin_id: fid, rincian_id: x[0], penerima: x[1], jenis: x[2], vendor: x[3], uraian: x[4], nilai: x[5], terbayar: ls ? x[5] : 0, status: ls ? 'Lunas' : 'Belum', tgl_terbit: sl, tgl_bayar: ls ? tb : '', aktif: 'Ya' }; TG.push(t); if (ls) PB.push({ id: idz(), tagihan_id: t.id, perjadin_id: fid, grup: idz(), tanggal: tb, jumlah: x[5], cara: 'Transfer', ref: 'CONTOH', bukti_id: '', status: 'Sah', alasan_batal: '', dicatat_oleh: 'Data contoh', dicatat_pada: kini() }); }); }
+      F.push(f); RC = RC.concat(r);
+    }
+    if (F.length) { DB().insert('PERJADIN', F); DB().insert('RINCIAN', RC); } if (TG.length) DB().insert('TAGIHAN', TG); if (PB.length) DB().insert('PEMBAYARAN', PB);
+    if (nl) { var L = []; for (i = 0; i < nl; i++) L.push({ id: idz(), nama: pil(NM) + ' CONTOH ' + (i + 1), wa: '', email: '', mak: mk, kunci: E().acak(12), status: 'Aktif', berlaku: A.tambahHari(hariIni(), A.angka(atur('hari_link'))), spt_file_id: '', spt: '', orang: '[]', baca: 0, dibuat_oleh: 'Data contoh', dibuat_pada: kini(), dibuka_pada: '', diisi_pada: '' }); DB().insert('LINK', L); }
+    log(ctx, 'Menambah data contoh', { teks: n + ' form, ' + nl + ' link' }); return { form: n, link: nl };
+  });
+  aksi('contoh.hapus', { izin: ['atur', 'U'], tulis: true }, function (ctx, p) {
+    khususAdmin(ctx); var f = DB().all('PERJADIN').filter(function (r) { return contoh(r.id); }), n = p.semua ? f.length : Math.min(f.length, Math.floor(A.angka(p.jumlah))), l = p.semua ? DB().all('LINK').filter(function (r) { return contoh(r.id); }) : []; if (n <= 0 && !l.length) gagal('Tidak ada data contoh yang dihapus.');
+    if (n > 0) buangForm(f.slice(-n)); if (l.length) { var M = {}; l.forEach(function (x) { M[x.id] = 1; }); DB().all('PERJADIN').forEach(function (r) { if (M[r.link_id]) DB().update('PERJADIN', r.id, { link_id: '' }); }); DB().hapusBanyak('LINK', l.map(function (x) { return x.id; })); } log(ctx, 'Menghapus data contoh', { teks: n + ' form, ' + l.length + ' link' }); return { form: n, link: l.length };
+  });
+  /* pemeriksa: hanya membaca; perbaikan dilakukan bila Admin menekan tombolnya */
+  function cekTiket(u) { return /^\s*tiket\b|tiket\s+pesawat/i.test(u) && !/kereta|\bbus\b|kapal|ferry|damri|travel/i.test(u); }
+  function temuan() {
+    var o = [], sg = {}; DB().akhir('LOG', 3000).forEach(function (g) { if (g.tindakan === 'Mengubah penerima pembayaran' || /dibayarkan ke$/.test(g.isian)) sg[g.objek_id] = 1; });
+    DB().all('PERJADIN').forEach(function (f) {
+      var r = DB().by('RINCIAN', 'perjadin_id', f.id), h = A.hitung(r), P = function (j, t, x) { o.push({ jenis: j, fid: f.id, nama: f.nama, tujuan: f.tujuan, status: keadaan(f), rid: x ? x.id : '', nilai: x ? x.jumlah : f.total, pesan: t }); };
+      r.forEach(function (x) { if (!x.jumlah) return; if (x.jenis === 'Transport' && cekTiket(x.uraian)) P('jenis', '"' + x.uraian + '" tercatat sebagai Transport Lokal, jadi tidak masuk tagihan tiket pesawat.', x); else if ((x.jenis === 'Tiket' || x.jenis === 'Hotel') && x.pembayar === 'Pegawai' && !sg[f.id]) P('penerima', '"' + A.uraian(x) + '" tercatat dibayar ke pegawai, jadi tidak masuk tagihan vendor.', x); });
+      if (h.total !== f.total || h.tiket !== f.tiket || h.hotel !== f.hotel || h.harian !== f.harian || h.lokal !== f.lokal) P('hitung', 'Total tersimpan ' + A.rp(f.total) + ' berbeda dari rinciannya ' + A.rp(h.total) + '.');
+      if (f.status === 'Final') { var t = DB().by('TAGIHAN', 'perjadin_id', f.id).filter(function (x) { return x.aktif === 'Ya'; }).reduce(function (a, x) { return a + x.nilai; }, 0); if (t !== h.total) P('hitung', 'Jumlah tagihan ' + A.rp(t) + ' berbeda dari total form ' + A.rp(h.total) + '.'); }
+    }); return o;
+  }
+  aksi('data.periksa', { izin: ['atur', 'L'] }, function () { return { jumlah: DB().all('PERJADIN').length, temuan: temuan() }; });
+  aksi('data.perbaiki', { izin: ['atur', 'U'], tulis: true }, function (ctx, p) {
+    khususAdmin(ctx); var mau = {}, n = 0, lewat = []; (p.item || []).forEach(function (x) { mau[x.jenis + x.fid + x.rid] = 1; });
+    temuan().forEach(function (x) { if (!mau[x.jenis + x.fid + x.rid]) return; var f = DB().get('PERJADIN', x.fid), r = x.rid && DB().get('RINCIAN', x.rid);
+      if (r && DB().by('TAGIHAN', 'perjadin_id', f.id).some(function (t) { return t.rincian_id === 'PEGAWAI' && t.terbayar > 0; })) { lewat.push(f.nama + ': bagian pegawai sudah dibayar. Batalkan pembayarannya dulu, lalu periksa lagi.'); return; }
+      if (r) { log(ctx, 'Memperbaiki data', f, A.uraian(r), r.jenis + ', dibayar ke ' + r.pembayar, (x.jenis === 'jenis' ? 'Tiket' : r.jenis) + ', dibayar ke Vendor', 'Pemeriksa data', true); DB().update('RINCIAN', r.id, { jenis: x.jenis === 'jenis' ? 'Tiket' : r.jenis, bagian: r.jenis === 'Hotel' ? 'II' : 'I', pembayar: 'Vendor' }); } else log(ctx, 'Memperbaiki data', f, 'Hitungan', x.pesan, 'Dihitung ulang', 'Pemeriksa data', true);
+      perbarui(f, angkaForm(f.id)); if (f.status === 'Final') sinkronTagihan(f.id); n++; }); return { jumlah: n, lewat: lewat };
+  });
+  aksi('data.hapusSemua', { izin: ['atur', 'U'], tulis: true, pra: function (ctx, p) {
+    khususAdmin(ctx); if (p.ketik !== 'HAPUS SEMUA') gagal('Ketik HAPUS SEMUA persis seperti contoh.'); if (!sama(hashSandi(p.sandi, ctx.u.garam), ctx.u.hash)) gagal('Kata sandi salah.'); return E().cadangkan ? E().cadangkan() : '';
+  } }, function (ctx, p) {
+    khususAdmin(ctx); var T = ['PERJADIN', 'RINCIAN', 'FOTO', 'TAGIHAN', 'PEMBAYARAN', 'BERKAS', 'LINK', 'ANTREAN']; if (p.master) T = T.concat(['PEGAWAI', 'MAK', 'PENYEDIA']); if (p.log) T.push('LOG'); var n = DB().all('PERJADIN').length, l = DB().all('LINK').length; T.forEach(function (t) { DB().kosongkan(t); });
+    log(ctx, 'MENGHAPUS SEMUA DATA', { teks: n + ' form, ' + l + ' link' + (p.master ? ', data master' : '') + (p.log ? ', audit log' : '') }, 'Cadangan', '', ctx.pra, '', true); if (p.berkas) kerja('buangFolder', 'SPT,Foto,Bukti,Arsip'); return { form: n, link: l, cadangan: ctx.pra };
+  });
   /* data awal */
   CC.siapkan = function (admin) {
     if (!DB().all('PERAN').length) DB().insert('PERAN', CC.PERAN_AWAL.map(function (r) { return Object.assign({}, r); }));
